@@ -1,0 +1,258 @@
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- Remove an old copy so running twice doesn't stack menus
+local old = playerGui:FindFirstChild("NexazSpaceGUI")
+if old then old:Destroy() end
+
+local connections = {}
+local function track(connection)
+	table.insert(connections, connection)
+end
+
+local purple = Color3.fromRGB(180, 115, 255)
+local dark = Color3.fromRGB(12, 8, 27)
+local white = Color3.fromRGB(240, 225, 255)
+local onColor = Color3.fromRGB(65, 35, 100)
+local offColor = Color3.fromRGB(90, 30, 45)
+
+-- Jump settings
+local MIN_JUMPS = 1
+local MAX_JUMPS = 50
+local JUMP_COOLDOWN = 0.2
+local extraJumps = 1 -- mid-air jumps (1 = normal double jump)
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "NexazSpaceGUI"
+gui.ResetOnSpawn = false
+gui.Parent = playerGui
+
+gui.Destroying:Connect(function()
+	for _, c in ipairs(connections) do
+		c:Disconnect()
+	end
+end)
+
+local function make(class, props, parent)
+	local obj = Instance.new(class)
+	for key, value in pairs(props) do
+		obj[key] = value
+	end
+	obj.Parent = parent
+	return obj
+end
+
+local function round(obj, radius)
+	make("UICorner", {CornerRadius = UDim.new(0, radius)}, obj)
+end
+
+local function outline(obj)
+	make("UIStroke", {
+		Color = purple,
+		Thickness = 2,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	}, obj)
+end
+
+-- Main menu
+local menu = make("Frame", {
+	Size = UDim2.fromOffset(245, 220),
+	Position = UDim2.new(0, 10, 0.4, 0),
+	BackgroundColor3 = dark,
+	BackgroundTransparency = 1,
+}, gui)
+round(menu, 16)
+outline(menu)
+
+-- Stars
+for _ = 1, 12 do
+	make("TextLabel", {
+		Size = UDim2.fromOffset(12, 12),
+		Position = UDim2.fromOffset(math.random(10, 220), math.random(50, 205)),
+		BackgroundTransparency = 1,
+		Text = "·",
+		TextColor3 = purple,
+		TextSize = math.random(12, 22),
+		ZIndex = 0,
+	}, menu)
+end
+
+local header = make("TextButton", {
+	Size = UDim2.new(1, 0, 0, 48),
+	BackgroundColor3 = Color3.fromRGB(35, 19, 60),
+	Text = "✦  NEXAZ SPACE SYSTEM",
+	TextColor3 = white,
+	Font = Enum.Font.GothamBold,
+	TextSize = 14,
+}, menu)
+round(header, 14)
+
+make("TextLabel", {
+	Size = UDim2.new(1, -20, 0, 25),
+	Position = UDim2.fromOffset(10, 55),
+	BackgroundTransparency = 1,
+	Text = "✧ SYSTEM FEATURES ✧",
+	TextColor3 = purple,
+	Font = Enum.Font.Gotham,
+	TextSize = 12,
+}, menu)
+
+local toggle = make("TextButton", {
+	Size = UDim2.new(1, -30, 0, 42),
+	Position = UDim2.fromOffset(15, 86),
+	BackgroundColor3 = onColor,
+	Text = "MULTI JUMP  :  ON",
+	TextColor3 = white,
+	Font = Enum.Font.GothamBold,
+	TextSize = 13,
+}, menu)
+round(toggle, 10)
+
+make("TextLabel", {
+	Size = UDim2.fromOffset(125, 36),
+	Position = UDim2.fromOffset(15, 138),
+	BackgroundTransparency = 1,
+	Text = "EXTRA JUMPS:",
+	TextColor3 = white,
+	Font = Enum.Font.GothamBold,
+	TextSize = 13,
+	TextXAlignment = Enum.TextXAlignment.Left,
+}, menu)
+
+local jumpBox = make("TextBox", {
+	Size = UDim2.fromOffset(80, 36),
+	Position = UDim2.fromOffset(150, 138),
+	BackgroundColor3 = Color3.fromRGB(35, 19, 60),
+	Text = tostring(extraJumps),
+	PlaceholderText = MIN_JUMPS .. "-" .. MAX_JUMPS,
+	TextColor3 = white,
+	Font = Enum.Font.GothamBold,
+	TextSize = 16,
+	ClearTextOnFocus = false,
+}, menu)
+round(jumpBox, 10)
+outline(jumpBox)
+
+make("TextLabel", {
+	Size = UDim2.new(1, -20, 0, 20),
+	Position = UDim2.fromOffset(10, 188),
+	BackgroundTransparency = 1,
+	Text = "✦ CONNECTION ACTIVE",
+	TextColor3 = purple,
+	Font = Enum.Font.Code,
+	TextSize = 11,
+}, menu)
+
+local hideButton = make("TextButton", {
+	Size = UDim2.fromOffset(48, 48),
+	Position = UDim2.new(0, 25, 0.4, 235),
+	BackgroundColor3 = Color3.fromRGB(25, 13, 45),
+	Text = "✦",
+	TextColor3 = white,
+	TextSize = 25,
+	Font = Enum.Font.GothamBold,
+}, gui)
+round(hideButton, 13)
+outline(hideButton)
+
+-- Dragging (mouse and touch)
+local function makeDraggable(object, handle)
+	local activeInput, dragStart, startPos
+
+	track(handle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+			activeInput = input
+			dragStart = input.Position
+			startPos = object.Position
+		end
+	end))
+
+	track(UIS.InputChanged:Connect(function(input)
+		if not activeInput then return end
+		if input == activeInput
+		or (activeInput.UserInputType == Enum.UserInputType.MouseButton1
+		and input.UserInputType == Enum.UserInputType.MouseMovement) then
+			local delta = input.Position - dragStart
+			object.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y
+			)
+		end
+	end))
+
+	track(UIS.InputEnded:Connect(function(input)
+		if input == activeInput
+		or input.UserInputType == Enum.UserInputType.MouseButton1 then
+			activeInput = nil
+		end
+	end))
+end
+
+makeDraggable(menu, header)
+makeDraggable(hideButton, hideButton)
+
+track(hideButton.Activated:Connect(function()
+	menu.Visible = not menu.Visible
+	hideButton.Text = menu.Visible and "✦" or "☾"
+end))
+
+-- Jump count input (applies when you press Enter or tap away)
+track(jumpBox.FocusLost:Connect(function()
+	local number = tonumber(jumpBox.Text)
+	if number and number == number then -- rejects text and NaN
+		extraJumps = math.clamp(math.floor(number), MIN_JUMPS, MAX_JUMPS)
+	end
+	jumpBox.Text = tostring(extraJumps)
+end))
+
+-- Multi jump
+local enabled = true
+local jumpsUsed = 0
+local jumpTime = 0
+local humanoid
+
+local function setupCharacter(character)
+	humanoid = character:WaitForChild("Humanoid")
+	jumpsUsed = 0
+
+	track(humanoid.StateChanged:Connect(function(_, state)
+		if state == Enum.HumanoidStateType.Jumping then
+			jumpTime = os.clock()
+		elseif state == Enum.HumanoidStateType.Landed
+		or state == Enum.HumanoidStateType.Running then
+			jumpsUsed = 0
+		end
+	end))
+end
+
+track(player.CharacterAdded:Connect(setupCharacter))
+if player.Character then
+	task.spawn(setupCharacter, player.Character)
+end
+
+track(UIS.JumpRequest:Connect(function()
+	if not enabled or not humanoid or jumpsUsed >= extraJumps then return end
+	if humanoid:GetState() == Enum.HumanoidStateType.Freefall
+	and os.clock() - jumpTime > JUMP_COOLDOWN then
+		jumpsUsed += 1
+		jumpTime = os.clock()
+		humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+	end
+end))
+
+track(toggle.Activated:Connect(function()
+	enabled = not enabled
+	toggle.Text = enabled and "MULTI JUMP  :  ON" or "MULTI JUMP  :  OFF"
+	toggle.BackgroundColor3 = enabled and onColor or offColor
+end))
+
+-- Entrance animation
+TweenService:Create(menu, TweenInfo.new(0.45), {
+	Position = UDim2.new(0, 25, 0.4, 0),
+	BackgroundTransparency = 0.08,
+}):Play()
