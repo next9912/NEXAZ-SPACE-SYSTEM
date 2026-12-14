@@ -1,0 +1,416 @@
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local old = playerGui:FindFirstChild("NexazSpaceGUI")
+if old then old:Destroy() end
+
+local connections = {}
+local function track(c) table.insert(connections, c) end
+
+local function make(class, props, parent)
+	local obj = Instance.new(class)
+	for k, v in pairs(props) do obj[k] = v end
+	obj.Parent = parent
+	return obj
+end
+local function round(obj, r) make("UICorner", {CornerRadius = UDim.new(0, r)}, obj) end
+
+-- ============ THEME ============
+local rgb = Color3.fromRGB
+local DEFAULT_ACCENT, DEFAULT_BACK = rgb(180, 115, 255), rgb(12, 8, 27)
+local theme = {accent = DEFAULT_ACCENT, back = DEFAULT_BACK}
+local white, green, darkGreen = rgb(240, 225, 255), rgb(70, 230, 130), rgb(14, 58, 34)
+local function card() return theme.back:Lerp(theme.accent, 0.14) end
+
+local painters = {} -- each one redraws part of the menu
+local function paint(fn) table.insert(painters, fn) fn() end
+local function refresh() for _, fn in ipairs(painters) do fn() end end
+
+-- ============ WINDOW ============
+local gui = make("ScreenGui", {Name = "NexazSpaceGUI", ResetOnSpawn = false, DisplayOrder = 100}, playerGui)
+
+local function text(class, parent, str, size, pos, extra)
+	local t = make(class, {
+		Text = str, Size = size, Position = pos, TextColor3 = white,
+		Font = Enum.Font.GothamMedium, TextSize = 13, BackgroundTransparency = 1,
+	}, parent)
+	for k, v in pairs(extra or {}) do t[k] = v end
+	return t
+end
+
+local window = make("Frame", {
+	Size = UDim2.fromOffset(480, 320), AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+}, gui)
+round(window, 12)
+local stroke = make("UIStroke", {Thickness = 2}, window)
+local winScale = make("UIScale", {}, window)
+
+-- Shrink on small screens
+local function fit()
+	local s = gui.AbsoluteSize
+	if s.X > 0 then winScale.Scale = math.min(1, (s.X - 20) / 480, (s.Y - 20) / 320) end
+end
+track(gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit))
+fit()
+
+local header = text("TextButton", window, "✦  NEXAZ SPACE SYSTEM",
+	UDim2.new(1, 0, 0, 44), UDim2.new(), {Font = Enum.Font.GothamBold, TextSize = 16})
+local side = make("Frame", {Size = UDim2.new(0, 130, 1, -52), Position = UDim2.fromOffset(8, 44),
+	BackgroundTransparency = 1}, window)
+make("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, side)
+
+paint(function()
+	window.BackgroundColor3 = theme.back
+	stroke.Color = theme.accent
+	header.TextColor3 = theme.accent:Lerp(white, 0.6)
+end)
+
+-- ============ DRAGGING ============
+local function makeDraggable(object, handle, onMove)
+	local active, start, startPos
+	track(handle.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			active, start, startPos = i, i.Position, object.Position
+			if onMove then onMove(0) end
+		end
+	end))
+	track(UIS.InputChanged:Connect(function(i)
+		if not active then return end
+		if i == active or (active.UserInputType == Enum.UserInputType.MouseButton1
+			and i.UserInputType == Enum.UserInputType.MouseMovement) then
+			local d = i.Position - start
+			local screen, size, a = gui.AbsoluteSize, object.AbsoluteSize, object.AnchorPoint
+			local x = startPos.X.Scale * screen.X + startPos.X.Offset + d.X
+			local y = startPos.Y.Scale * screen.Y + startPos.Y.Offset + d.Y
+			x = math.clamp(x, size.X * a.X, math.max(size.X * a.X, screen.X - size.X * (1 - a.X)))
+			y = math.clamp(y, size.Y * a.Y, math.max(size.Y * a.Y, screen.Y - size.Y * (1 - a.Y)))
+			object.Position = UDim2.fromOffset(x, y)
+			if onMove then onMove(d.Magnitude) end
+		end
+	end))
+	track(UIS.InputEnded:Connect(function(i)
+		if i == active or i.UserInputType == Enum.UserInputType.MouseButton1 then active = nil end
+	end))
+end
+makeDraggable(window, header)
+
+-- ============ TABS AND CONTROLS ============
+local currentTab
+local function tab(name, order, isActive)
+	local opener = text("TextButton", side, name, UDim2.new(1, 0, 0, 34), UDim2.new(),
+		{LayoutOrder = order, BackgroundTransparency = 0})
+	round(opener, 8)
+	local page = make("ScrollingFrame", {
+		Size = UDim2.new(1, -154, 1, -52), Position = UDim2.fromOffset(146, 44),
+		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 4,
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	}, window)
+	make("UIListLayout", {Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder}, page)
+	currentTab = currentTab or page
+	paint(function()
+		local on = isActive and isActive()
+		page.Visible = currentTab == page
+		opener.BackgroundColor3 = on and darkGreen or (page.Visible and theme.accent:Lerp(theme.back, 0.55) or card())
+		opener.TextColor3 = on and green or white
+	end)
+	track(opener.Activated:Connect(function() currentTab = page refresh() end))
+	return page
+end
+
+-- A row is a card with a title on the left
+local function cardRow(page, title, order, clickable)
+	local r = make(clickable and "TextButton" or "Frame", {Size = UDim2.new(1, -8, 0, 44), LayoutOrder = order}, page)
+	if clickable then r.Text = "" end
+	round(r, 8)
+	text("TextLabel", r, title, UDim2.new(1, -130, 1, 0), UDim2.fromOffset(12, 0),
+		{TextXAlignment = Enum.TextXAlignment.Left})
+	paint(function() r.BackgroundColor3 = card() end)
+	return r
+end
+
+local function toggle(page, title, order, get, set)
+	local r = cardRow(page, title, order, true)
+	local pill = make("Frame", {Size = UDim2.fromOffset(42, 22), Position = UDim2.new(1, -52, 0.5, -11)}, r)
+	round(pill, 11)
+	local knob = make("Frame", {Size = UDim2.fromOffset(16, 16), BackgroundColor3 = white}, pill)
+	round(knob, 8)
+	paint(function()
+		pill.BackgroundColor3 = get() and green or rgb(90, 30, 45)
+		knob.Position = UDim2.fromOffset(get() and 23 or 3, 3)
+	end)
+	track(r.Activated:Connect(function() set(not get()) refresh() end))
+end
+
+local function stepper(page, title, order, get, set, step, format)
+	local r = cardRow(page, title, order)
+	local function control(class, str, x, w)
+		local c = text(class, r, str, UDim2.fromOffset(w, 30), UDim2.new(1, x, 0.5, -15),
+			{BackgroundTransparency = 0, Font = Enum.Font.GothamBold})
+		round(c, 6)
+		paint(function() c.BackgroundColor3 = theme.back end)
+		return c
+	end
+	local minus = control("TextButton", "-", -124, 32)
+	local value = control("TextLabel", "", -88, 46)
+	local plus = control("TextButton", "+", -38, 32)
+	paint(function() value.Text = format and format(get()) or tostring(get()) end)
+	track(minus.Activated:Connect(function() set(get() - step) refresh() end))
+	track(plus.Activated:Connect(function() set(get() + step) refresh() end))
+end
+
+local function action(page, title, order, callback)
+	local b = text("TextButton", page, title, UDim2.new(1, -8, 0, 34), UDim2.new(),
+		{LayoutOrder = order, BackgroundTransparency = 0})
+	round(b, 8)
+	paint(function() b.BackgroundColor3 = card() end)
+	track(b.Activated:Connect(function() callback() refresh() end))
+end
+
+-- ============ FEATURE STATE ============
+local multiOn, extraJumps, jumpsUsed, jumpTime = false, 1, 0, 0
+local bounceOn, bounceMult = false, 15 -- multiplier in tenths (15 = 1.5x)
+local armed, airborne, bouncing = false, false, false
+local flying, flySpeed, upHeld, downHeld = false, 50, false, false
+local custom, defaults = {}, {speed = 16, power = 50}
+local humanoid
+
+-- ============ FLY ============
+local flyParts, flyLoop, flyHumanoid = {}, nil, nil
+
+local function holdButton(str, offsetY, setHeld)
+	local b = text("TextButton", gui, str, UDim2.fromOffset(56, 48), UDim2.new(1, -76, 0.35, offsetY),
+		{BackgroundTransparency = 0})
+	round(b, 10)
+	paint(function() b.BackgroundColor3 = card() b.Visible = flying end)
+	local function bind(signal, value)
+		track(signal:Connect(function(i)
+			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+				setHeld(value)
+			end
+		end))
+	end
+	bind(b.InputBegan, true)
+	bind(b.InputEnded, false)
+end
+holdButton("UP", -54, function(v) upHeld = v end)
+holdButton("DOWN", 0, function(v) downHeld = v end)
+
+local function setFly(on)
+	if not on then
+		flying, upHeld, downHeld = false, false, false
+		if flyLoop then flyLoop:Disconnect() flyLoop = nil end
+		for _, p in ipairs(flyParts) do p:Destroy() end
+		table.clear(flyParts)
+		if flyHumanoid then
+			flyHumanoid.PlatformStand = false
+			flyHumanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+			flyHumanoid = nil
+		end
+		return
+	end
+	local hum = humanoid
+	local root = hum and hum.RootPart
+	if flying or not root or hum.Health <= 0 then return end
+	flying, flyHumanoid, armed = true, hum, false
+	hum.PlatformStand = true
+
+	local attachment = make("Attachment", {}, root)
+	local velocity = make("LinearVelocity", {Attachment0 = attachment, MaxForce = math.huge,
+		RelativeTo = Enum.ActuatorRelativeTo.World, VectorVelocity = Vector3.zero}, root)
+	local align = make("AlignOrientation", {Attachment0 = attachment, MaxTorque = math.huge,
+		Mode = Enum.OrientationAlignmentMode.OneAttachment, Responsiveness = 50, CFrame = root.CFrame}, root)
+	flyParts = {velocity, align, attachment}
+
+	flyLoop = RunService.RenderStepped:Connect(function()
+		local cf = workspace.CurrentCamera.CFrame
+		local look, right = cf.LookVector, cf.RightVector
+		local flat = Vector3.new(look.X, 0, look.Z)
+		flat = flat.Magnitude > 0.001 and flat.Unit or Vector3.zero
+		local move = hum.MoveDirection
+		local dir = look * move:Dot(flat) + right * move:Dot(right)
+		local typing = UIS:GetFocusedTextBox() ~= nil
+		if upHeld or (not typing and UIS:IsKeyDown(Enum.KeyCode.Space)) then dir += Vector3.yAxis end
+		if downHeld or (not typing and UIS:IsKeyDown(Enum.KeyCode.Q)) then dir -= Vector3.yAxis end
+		if dir.Magnitude > 1 then dir = dir.Unit end
+		velocity.VectorVelocity = dir * flySpeed
+		align.CFrame = CFrame.lookAt(Vector3.zero, look)
+	end)
+end
+
+-- ============ SPEED & JUMP POWER ============
+local function applyMovement()
+	local hum = humanoid
+	if not hum or hum:GetAttribute("NexazSpeed") == nil then return end
+	hum.WalkSpeed = custom.speed or hum:GetAttribute("NexazSpeed")
+	if custom.power then
+		hum.UseJumpPower = true
+		hum.JumpPower = custom.power
+	else
+		hum.UseJumpPower = hum:GetAttribute("NexazUsePower")
+		hum.JumpPower = hum:GetAttribute("NexazPower")
+	end
+end
+local function setStat(key, value, max)
+	value = math.clamp(value, 0, max)
+	custom[key] = value ~= defaults[key] and value or nil
+	applyMovement()
+end
+
+-- ============ PAGES ============
+local jumps = tab("Jumps", 1, function() return multiOn end)
+toggle(jumps, "Multi Jump", 1, function() return multiOn end, function(v) multiOn = v end)
+stepper(jumps, "Extra Jumps", 2, function() return extraJumps end,
+	function(v) extraJumps = math.clamp(v, 1, 50) end, 1)
+action(jumps, "RESET TO NORMAL", 3, function() multiOn, extraJumps = false, 1 end)
+
+local flight = tab("Flight", 2, function() return flying end)
+toggle(flight, "Fly  (F)", 1, function() return flying end, setFly)
+stepper(flight, "Fly Speed", 2, function() return flySpeed end,
+	function(v) flySpeed = math.clamp(v, 10, 500) end, 10)
+text("TextLabel", flight, "Space = up, Q = down", UDim2.new(1, -8, 0, 20), UDim2.new(), {LayoutOrder = 3})
+action(flight, "RESET SPEED", 4, function() flySpeed = 50 end)
+
+local movement = tab("Speed & Power", 3, function() return next(custom) ~= nil end)
+stepper(movement, "Walk Speed", 1, function() return custom.speed or defaults.speed end,
+	function(v) setStat("speed", v, 200) end, 2)
+stepper(movement, "Jump Power", 2, function() return custom.power or defaults.power end,
+	function(v) setStat("power", v, 300) end, 5)
+action(movement, "RESET TO NORMAL", 3, function() table.clear(custom) applyMovement() end)
+
+local stomp = tab("Stomp Bounce", 4, function() return bounceOn end)
+toggle(stomp, "Stomp Bounce", 1, function() return bounceOn end, function(v) bounceOn, armed = v, false end)
+stepper(stomp, "Height", 2, function() return bounceMult end,
+	function(v) bounceMult = math.clamp(v, 10, 30) end, 1,
+	function(v) return string.format("%.1fx", v / 10) end)
+action(stomp, "RESET TO NORMAL", 3, function() bounceOn, bounceMult, armed = false, 15, false end)
+
+local settings = tab("Settings", 5)
+local function swatches(title, order, key, colors)
+	text("TextLabel", settings, title, UDim2.new(1, -8, 0, 20), UDim2.new(), {LayoutOrder = order})
+	local holder = make("Frame", {Size = UDim2.new(1, -8, 0, 40), BackgroundTransparency = 1,
+		LayoutOrder = order + 1}, settings)
+	make("UIListLayout", {Padding = UDim.new(0, 8), FillDirection = Enum.FillDirection.Horizontal}, holder)
+	for _, color in ipairs(colors) do
+		local b = make("TextButton", {Size = UDim2.fromOffset(40, 40), Text = "", BackgroundColor3 = color}, holder)
+		round(b, 20)
+		local ring = make("UIStroke", {Color = white, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, b)
+		paint(function() ring.Enabled = theme[key] == color end)
+		track(b.Activated:Connect(function() theme[key] = color refresh() end))
+	end
+end
+swatches("Menu color", 1, "accent", {DEFAULT_ACCENT, rgb(70, 160, 255), rgb(255, 80, 100),
+	rgb(255, 160, 50), rgb(255, 100, 200), rgb(60, 220, 220)})
+swatches("Background", 3, "back", {DEFAULT_BACK, rgb(8, 8, 8), rgb(8, 20, 38), rgb(32, 8, 14), rgb(35, 35, 42)})
+action(settings, "RESET COLORS", 5, function() theme.accent, theme.back = DEFAULT_ACCENT, DEFAULT_BACK end)
+
+-- ============ CHARACTER ============
+local function bounce(hum)
+	RunService.Heartbeat:Wait()
+	if not bounceOn or flying or hum.Health <= 0 then bouncing = false return end
+	local g = workspace.Gravity
+	local height = hum.UseJumpPower and hum.JumpPower ^ 2 / (2 * g) or hum.JumpHeight
+	local speed = math.sqrt(2 * g * height * (bounceMult / 10))
+	hum:ChangeState(Enum.HumanoidStateType.Jumping)
+	RunService.Heartbeat:Wait()
+	local root = hum.RootPart
+	if root and airborne and speed > 0 then
+		local v = root.AssemblyLinearVelocity
+		root.AssemblyLinearVelocity = Vector3.new(v.X, speed, v.Z)
+	else
+		bouncing = false
+	end
+end
+
+local function setup(character)
+	local hum = character:WaitForChild("Humanoid")
+	if hum:GetAttribute("NexazSpeed") == nil then
+		hum:SetAttribute("NexazSpeed", hum.WalkSpeed)
+		hum:SetAttribute("NexazPower", hum.JumpPower)
+		hum:SetAttribute("NexazUsePower", hum.UseJumpPower)
+	end
+	humanoid = hum
+	jumpsUsed, armed, airborne, bouncing = 0, false, false, false
+	defaults.speed = math.round(hum:GetAttribute("NexazSpeed"))
+	defaults.power = math.round(hum:GetAttribute("NexazUsePower") and hum:GetAttribute("NexazPower")
+		or math.sqrt(2 * workspace.Gravity * hum.JumpHeight))
+	applyMovement()
+	refresh()
+
+	track(hum.StateChanged:Connect(function(_, state)
+		local S = Enum.HumanoidStateType
+		if state == S.Jumping then
+			jumpTime = os.clock()
+			if bounceOn and not airborne and not bouncing then armed = true end
+			airborne = true
+		elseif state == S.Freefall then
+			airborne = true
+		elseif state == S.Landed or state == S.Running then
+			jumpsUsed = 0
+			if not airborne then return end
+			airborne = false
+			if armed then
+				armed, bouncing = false, true
+				task.spawn(bounce, hum)
+			else
+				bouncing = false
+			end
+		elseif state == S.Swimming or state == S.Climbing or state == S.Seated then
+			armed, airborne, bouncing = false, false, false
+		end
+	end))
+end
+track(player.CharacterAdded:Connect(setup))
+if player.Character then task.spawn(setup, player.Character) end
+track(player.CharacterRemoving:Connect(function() setFly(false) refresh() end))
+
+track(UIS.JumpRequest:Connect(function()
+	if not multiOn or flying or not humanoid or jumpsUsed >= extraJumps then return end
+	if humanoid:GetState() == Enum.HumanoidStateType.Freefall and os.clock() - jumpTime > 0.2 then
+		jumpsUsed += 1
+		jumpTime = os.clock()
+		humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+	end
+end))
+track(UIS.InputBegan:Connect(function(i, processed)
+	if not processed and i.KeyCode == Enum.KeyCode.F then setFly(not flying) refresh() end
+end))
+
+-- ============ BLACK HOLE BUTTON (show / hide) ============
+local hole = make("TextButton", {Size = UDim2.fromOffset(72, 72), AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 4), BackgroundTransparency = 1, Text = ""}, gui)
+
+local function blob(w, h, color, transparency)
+	local f = make("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(w, h),
+		Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = color,
+		BackgroundTransparency = transparency, BorderSizePixel = 0}, hole)
+	make("UICorner", {CornerRadius = UDim.new(1, 0)}, f)
+	return f
+end
+local halo, ring = blob(70, 70, white, 0.75), blob(58, 58, white, 0.1)
+local center = blob(36, 36, white, 0)
+local streak = blob(90, 5, white, 0)
+streak.Rotation = -12
+paint(function()
+	halo.BackgroundColor3 = theme.accent
+	ring.BackgroundColor3 = theme.accent:Lerp(white, 0.5)
+	center.BackgroundColor3 = theme.back
+	streak.BackgroundColor3 = theme.accent:Lerp(white, 0.4)
+end)
+
+local dragged = false
+makeDraggable(hole, hole, function(distance) dragged = distance > 8 end)
+track(hole.Activated:Connect(function()
+	if not dragged then window.Visible = not window.Visible end
+end))
+
+gui.Destroying:Connect(function()
+	setFly(false)
+	table.clear(custom)
+	applyMovement()
+	for _, c in ipairs(connections) do c:Disconnect() end
+end)
